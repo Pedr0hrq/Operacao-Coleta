@@ -226,6 +226,13 @@ window.addEventListener('DOMContentLoaded', function () {
         currentLang = 'pt';
     }
 
+    // Volumes salvos (0.0 a 1.0)
+    const parsedMusicVol = parseFloat(safeStorageGet('operacaoColetaMusicVol', '0.7'));
+    let musicVolume = Number.isNaN(parsedMusicVol) ? 0.7 : Math.max(0, Math.min(1, parsedMusicVol));
+
+    const parsedSfxVol = parseFloat(safeStorageGet('operacaoColetaSfxVol', '0.85'));
+    let sfxVolume = Number.isNaN(parsedSfxVol) ? 0.85 : Math.max(0, Math.min(1, parsedSfxVol));
+
     const I18N = {
         pt: {
             pageTitle: "Operação Coleta - ODS 11",
@@ -262,10 +269,16 @@ window.addEventListener('DOMContentLoaded', function () {
             highScoreLabel: "Seu Recorde",
             playAgain: "Jogar Novamente",
             settingsTitle: "CONFIGURAÇÕES",
-            languageLabel: "Idioma / Language / Idioma",
+            languageBtn: "Idioma",
+            volumeBtn: "Volume",
+            languageSubTitle: "IDIOMA",
+            volumeSubTitle: "VOLUME",
+            musicLabel: "♪ Música",
+            sfxLabel: "Efeitos Sonoros",
             langPt: "Português",
             langEn: "Inglês",
             langEs: "Espanhol",
+            back: "Voltar",
             close: "Fechar",
             types: {
                 'Plástico':   'Plástico',
@@ -311,10 +324,16 @@ window.addEventListener('DOMContentLoaded', function () {
             highScoreLabel: "Your Best",
             playAgain: "Play Again",
             settingsTitle: "SETTINGS",
-            languageLabel: "Language",
+            languageBtn: "Language",
+            volumeBtn: "Volume",
+            languageSubTitle: "LANGUAGE",
+            volumeSubTitle: "VOLUME",
+            musicLabel: "♪ Music",
+            sfxLabel: "Sound Effects",
             langPt: "Portuguese",
             langEn: "English",
             langEs: "Spanish",
+            back: "Back",
             close: "Close",
             types: {
                 'Plástico':   'Plastic',
@@ -360,10 +379,16 @@ window.addEventListener('DOMContentLoaded', function () {
             highScoreLabel: "Tu Récord",
             playAgain: "Jugar de Nuevo",
             settingsTitle: "CONFIGURACIÓN",
-            languageLabel: "Idioma",
+            languageBtn: "Idioma",
+            volumeBtn: "Volumen",
+            languageSubTitle: "IDIOMA",
+            volumeSubTitle: "VOLUMEN",
+            musicLabel: "♪ Música",
+            sfxLabel: "Efectos de Sonido",
             langPt: "Portugués",
             langEn: "Inglés",
             langEs: "Español",
+            back: "Volver",
             close: "Cerrar",
             types: {
                 'Plástico':   'Plástico',
@@ -389,6 +414,203 @@ window.addEventListener('DOMContentLoaded', function () {
         if (currentLang === 'es') return menuImages.jogar_es;
         return menuImages.jogar;
     }
+
+    // =========================================================================
+    // SISTEMA DE ÁUDIO: MÚSICAS EM LOOP SUAVE + SOM DE BOLHA (WEB AUDIO API)
+    // =========================================================================
+    let audioCtx = null;
+
+    function ensureAudioContext() {
+        try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return null;
+            if (!audioCtx) {
+                audioCtx = new AudioContextClass();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+            return audioCtx;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Efeito sonoro de bolha estourando ("pop") para botões e cliques
+    function playBubblePop(pitchBoost = 1) {
+        if (sfxVolume <= 0.001) return;
+        const ctxAudio = ensureAudioContext();
+        if (!ctxAudio) return;
+
+        try {
+            const now = ctxAudio.currentTime;
+            const osc = ctxAudio.createOscillator();
+            const gain = ctxAudio.createGain();
+
+            osc.type = 'sine';
+            const startFreq = 210 * pitchBoost;
+            const peakFreq = 640 * pitchBoost;
+
+            osc.frequency.setValueAtTime(startFreq, now);
+            osc.frequency.exponentialRampToValueAtTime(peakFreq, now + 0.065);
+
+            const peakGain = Math.max(0.001, Math.min(0.45, sfxVolume * 0.35));
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(peakGain, now + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+
+            osc.connect(gain);
+            gain.connect(ctxAudio.destination);
+
+            osc.start(now);
+            osc.stop(now + 0.09);
+        } catch (e) {
+            // ignora erro de áudio em ambiente restrito
+        }
+    }
+
+    // Faixas de música em loop contínuo com crossfade suave para evitar corte seco
+    function createSeamlessLoopTrack(baseName) {
+        const audio = new Audio();
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = 0;
+
+        let activeGainMultiplier = 1;
+        let isWanted = false;
+        let isLoaded = false;
+        let extIndex = 0;
+        const extensions = ['.mp3', '.ogg', '.wav'];
+
+        function applyComputedVolume() {
+            const finalVol = Math.max(0, Math.min(1, musicVolume * activeGainMultiplier));
+            audio.volume = finalVol;
+        }
+
+        function tryNextExtension() {
+            if (extIndex >= extensions.length) return;
+            const ext = extensions[extIndex++];
+            audio.src = baseName + ext;
+            try {
+                audio.load();
+            } catch (e) {}
+        }
+
+        audio.addEventListener('canplaythrough', () => {
+            isLoaded = true;
+            if (isWanted && audio.paused) {
+                audio.play().catch(() => {});
+            }
+        });
+
+        audio.addEventListener('error', () => {
+            if (extIndex < extensions.length) {
+                tryNextExtension();
+            }
+        });
+
+        tryNextExtension();
+
+        function updateSmoothLoop() {
+            if (!isWanted || audio.paused) {
+                activeGainMultiplier = 1;
+                return;
+            }
+
+            const fadeWindow = 0.45; // segundos para suavizar a virada do loop
+            const dur = audio.duration;
+            const cur = audio.currentTime;
+
+            if (Number.isFinite(dur) && dur > fadeWindow * 2.5) {
+                if (cur < fadeWindow) {
+                    activeGainMultiplier = Math.max(0.05, cur / fadeWindow);
+                } else if (dur - cur < fadeWindow) {
+                    activeGainMultiplier = Math.max(0.05, (dur - cur) / fadeWindow);
+                } else {
+                    activeGainMultiplier = 1;
+                }
+            } else {
+                activeGainMultiplier = 1;
+            }
+
+            applyComputedVolume();
+        }
+
+        return {
+            start() {
+                isWanted = true;
+                ensureAudioContext();
+                applyComputedVolume();
+                if (audio.paused) {
+                    audio.play().catch(() => {});
+                }
+            },
+            stop(resetPosition = true) {
+                isWanted = false;
+                activeGainMultiplier = 1;
+                try {
+                    audio.pause();
+                    if (resetPosition) {
+                        audio.currentTime = 0;
+                    }
+                } catch (e) {}
+            },
+            refreshVolume() {
+                applyComputedVolume();
+            },
+            tick() {
+                updateSmoothLoop();
+            },
+            isPlaying() {
+                return isWanted && !audio.paused;
+            }
+        };
+    }
+
+    const menuMusic = createSeamlessLoopTrack('musica_menu');
+    const matchMusic = createSeamlessLoopTrack('musica_partida');
+
+    function syncMusicWithGameState() {
+        if (gameState === 'loading') {
+            menuMusic.tick();
+            matchMusic.tick();
+            return;
+        }
+
+        const shouldPlayMatchMusic = (gameState === 'playing' || gameState === 'paused');
+
+        if (shouldPlayMatchMusic) {
+            menuMusic.stop(false);
+            matchMusic.start();
+        } else {
+            // No menu, tutorial ou game over: música da partida para e música do menu toca em loop
+            matchMusic.stop(true);
+            menuMusic.start();
+        }
+
+        menuMusic.tick();
+        matchMusic.tick();
+    }
+
+    function setMusicVolume(newVol) {
+        musicVolume = Math.max(0, Math.min(1, newVol));
+        safeStorageSet('operacaoColetaMusicVol', musicVolume.toFixed(2));
+        menuMusic.refreshVolume();
+        matchMusic.refreshVolume();
+    }
+
+    function setSfxVolume(newVol) {
+        sfxVolume = Math.max(0, Math.min(1, newVol));
+        safeStorageSet('operacaoColetaSfxVol', sfxVolume.toFixed(2));
+    }
+
+    // Garante que o primeiro toque/clique em qualquer lugar destrave o áudio no navegador
+    document.addEventListener('pointerdown', function unlockAudioOnce() {
+        ensureAudioContext();
+        syncMusicWithGameState();
+    }, { passive: true });
+
+    // =========================================================================
 
     function updateFullscreenButtonLabel() {
         if (!fullscreenBtn) return;
@@ -437,6 +659,7 @@ window.addEventListener('DOMContentLoaded', function () {
     if (fullscreenBtn) {
         fullscreenBtn.addEventListener('click', function (e) {
             e.stopPropagation();
+            playBubblePop(1.05);
             toggleFullscreen();
         });
     }
@@ -445,7 +668,12 @@ window.addEventListener('DOMContentLoaded', function () {
 
     // Estados: 'loading', 'menu', 'tutorial', 'playing', 'paused', 'gameover'
     let gameState = 'loading';
+
+    // Controle do menu de Configurações: null | 'language' | 'volume'
     let isSettingsOpen = false;
+    let settingsSubmenu = null;
+    let activeSlider = null; // 'music' | 'sfx' | null
+
     let tutorialSource = 'fromMenu';
     let hasSeenTutorial = safeStorageGet('operacaoColetaTutorialSeen', 'false') === 'true';
 
@@ -476,10 +704,16 @@ window.addEventListener('DOMContentLoaded', function () {
         }
         if (e.key === 'f' || e.key === 'F') {
             e.preventDefault();
+            playBubblePop(1.05);
             toggleFullscreen();
         } else if (e.key === 'Escape' && isSettingsOpen) {
             e.preventDefault();
-            isSettingsOpen = false;
+            playBubblePop(0.92);
+            if (settingsSubmenu) {
+                settingsSubmenu = null;
+            } else {
+                isSettingsOpen = false;
+            }
         }
     });
 
@@ -504,12 +738,20 @@ window.addEventListener('DOMContentLoaded', function () {
     const squareBtnSize = 54;
     const menuConfigBtnRect   = { x: 15, y: 450 - 15 - squareBtnSize, w: squareBtnSize, h: squareBtnSize };
 
-    // Botões dentro do modal de Configurações
-    const settingsBoxRect = { x: 210, y: 85, w: 380, h: 280 };
-    const langPtBtn = { x: 255, y: 162, w: 290, h: 38 };
-    const langEnBtn = { x: 255, y: 208, w: 290, h: 38 };
-    const langEsBtn = { x: 255, y: 254, w: 290, h: 38 };
-    const closeSettingsBtn = { x: 315, y: 306, w: 170, h: 40 };
+    // Painel de Configurações e submenus (Idioma e Volume)
+    const settingsBoxRect = { x: 200, y: 78, w: 400, h: 294 };
+    const openLangSubmenuBtn = { x: 250, y: 152, w: 300, h: 46 };
+    const openVolSubmenuBtn  = { x: 250, y: 212, w: 300, h: 46 };
+    const closeSettingsBtn   = { x: 315, y: 312, w: 170, h: 40 };
+
+    const langPtBtn = { x: 250, y: 142, w: 300, h: 42 };
+    const langEnBtn = { x: 250, y: 192, w: 300, h: 42 };
+    const langEsBtn = { x: 250, y: 242, w: 300, h: 42 };
+
+    // Sliders de Volume (Música em cima, Efeitos Sonoros embaixo)
+    const musicSliderTrack = { x: 250, y: 176, w: 300, h: 14 };
+    const sfxSliderTrack   = { x: 250, y: 252, w: 300, h: 14 };
+    const backFromSubmenuBtn = { x: 315, y: 312, w: 170, h: 40 };
 
     const trashHighlightColors = {
         'Orgânico':   '#8D6E63',
@@ -649,6 +891,7 @@ window.addEventListener('DOMContentLoaded', function () {
         if (assetsReady) {
             displayProgressPercent = 100;
             gameState = 'menu';
+            syncMusicWithGameState();
             return;
         }
 
@@ -695,6 +938,7 @@ window.addEventListener('DOMContentLoaded', function () {
 
     function confirmNickname() {
         if (!nicknameInput) return;
+        playBubblePop(1.1);
         const cleaned = nicknameInput.value.trim().replace(/\s+/g, ' ');
         playerName = cleaned;
         safeStorageSet('operacaoColetaPlayerName', playerName);
@@ -702,7 +946,12 @@ window.addEventListener('DOMContentLoaded', function () {
     }
 
     if (saveNicknameBtn) saveNicknameBtn.addEventListener('click', confirmNickname);
-    if (cancelNicknameBtn) cancelNicknameBtn.addEventListener('click', closeNicknameModal);
+    if (cancelNicknameBtn) {
+        cancelNicknameBtn.addEventListener('click', () => {
+            playBubblePop(0.92);
+            closeNicknameModal();
+        });
+    }
 
     if (nicknameInput) {
         nicknameInput.addEventListener('keydown', (e) => {
@@ -711,6 +960,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 confirmNickname();
             } else if (e.key === 'Escape') {
                 e.preventDefault();
+                playBubblePop(0.92);
                 closeNicknameModal();
             }
         });
@@ -719,6 +969,7 @@ window.addEventListener('DOMContentLoaded', function () {
     if (nicknameModal) {
         nicknameModal.addEventListener('click', (e) => {
             if (e.target === nicknameModal) {
+                playBubblePop(0.92);
                 closeNicknameModal();
             }
         });
@@ -885,6 +1136,7 @@ window.addEventListener('DOMContentLoaded', function () {
         if (assetsReady && displayProgressPercent >= 100 && !finishLoadingTimer) {
             finishLoadingTimer = setTimeout(() => {
                 gameState = 'menu';
+                syncMusicWithGameState();
             }, 200);
         }
     }
@@ -1075,6 +1327,8 @@ window.addEventListener('DOMContentLoaded', function () {
     function beginMatchDirectly() {
         closeNicknameModal();
         isSettingsOpen = false;
+        settingsSubmenu = null;
+        activeSlider = null;
         isConfirmQuitOpen = false;
         score = 0;
         lives = 3;
@@ -1083,16 +1337,20 @@ window.addEventListener('DOMContentLoaded', function () {
         trashes = [];
         draggedTrash = null;
         gameState = 'playing';
+        syncMusicWithGameState();
     }
 
     function openTutorial(source = 'fromMenu') {
         isSettingsOpen = false;
+        settingsSubmenu = null;
+        activeSlider = null;
         tutorialSource = source;
         if (source === 'firstPlay') {
             hasSeenTutorial = true;
             safeStorageSet('operacaoColetaTutorialSeen', 'true');
         }
         gameState = 'tutorial';
+        syncMusicWithGameState();
     }
 
     function handlePlayButtonClick() {
@@ -1106,6 +1364,8 @@ window.addEventListener('DOMContentLoaded', function () {
     function returnToMenu() {
         isConfirmQuitOpen = false;
         isSettingsOpen = false;
+        settingsSubmenu = null;
+        activeSlider = null;
         if (draggedTrash) {
             draggedTrash.isDragging = false;
             draggedTrash = null;
@@ -1113,6 +1373,7 @@ window.addEventListener('DOMContentLoaded', function () {
         trashes = [];
         seedBackgroundTrashes();
         gameState = 'menu';
+        syncMusicWithGameState();
     }
 
     // Lixeira de plástico: mostra o nome traduzido em CAIXA ALTA
@@ -1158,6 +1419,46 @@ window.addEventListener('DOMContentLoaded', function () {
         ctx.restore();
     }
 
+    function drawVolumeSlider(track, value, labelText) {
+        const pct = Math.max(0, Math.min(1, value));
+        const pctText = `${Math.round(pct * 100)}%`;
+
+        drawCartoonText(`${labelText}: ${pctText}`, 400, track.y - 14, {
+            fontSize: 18,
+            fillColor: '#ffffff',
+            strokeColor: '#141414',
+            strokeWidth: 4.5,
+            align: 'center',
+            baseline: 'middle'
+        });
+
+        ctx.save();
+        ctx.fillStyle = '#b0bec5';
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 3;
+        drawRoundRectSafe(track.x, track.y, track.w, track.h, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        const fillW = Math.round(track.w * pct);
+        if (fillW > 0) {
+            ctx.fillStyle = '#66bb6a';
+            drawRoundRectSafe(track.x + 1.5, track.y + 1.5, Math.max(0, fillW - 3), track.h - 3, 6);
+            ctx.fill();
+        }
+
+        const knobX = track.x + fillW;
+        const knobY = track.y + track.h / 2;
+        ctx.beginPath();
+        ctx.arc(knobX, knobY, 13, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffb300';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#141414';
+        ctx.stroke();
+        ctx.restore();
+    }
+
     function drawSettingsModal() {
         ctx.save();
         ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
@@ -1170,63 +1471,144 @@ window.addEventListener('DOMContentLoaded', function () {
         ctx.fill();
         ctx.stroke();
 
-        drawCartoonText(t('settingsTitle'), 400, 124, {
-            fontSize: 26,
-            fillColor: '#ffb300',
-            strokeColor: '#141414',
-            strokeWidth: 5,
-            align: 'center'
-        });
+        if (!settingsSubmenu) {
+            drawCartoonText(t('settingsTitle'), 400, 118, {
+                fontSize: 26,
+                fillColor: '#ffb300',
+                strokeColor: '#141414',
+                strokeWidth: 5,
+                align: 'center'
+            });
 
-        drawCartoonText(t('languageLabel'), 400, 148, {
-            fontSize: 16,
-            fillColor: '#ffffff',
-            strokeColor: '#141414',
-            strokeWidth: 4,
-            align: 'center'
-        });
-
-        const langOptions = [
-            { rect: langPtBtn, code: 'pt', label: t('langPt') },
-            { rect: langEnBtn, code: 'en', label: t('langEn') },
-            { rect: langEsBtn, code: 'es', label: t('langEs') }
-        ];
-
-        langOptions.forEach(opt => {
-            const active = currentLang === opt.code;
-            ctx.fillStyle = active ? '#66bb6a' : '#cfd8dc';
+            // Botão Idioma
+            ctx.fillStyle = '#4fc3f7';
             ctx.strokeStyle = '#141414';
-            ctx.lineWidth = active ? 3.5 : 2.5;
-            drawRoundRectSafe(opt.rect.x, opt.rect.y, opt.rect.w, opt.rect.h, 10);
+            ctx.lineWidth = 3;
+            drawRoundRectSafe(openLangSubmenuBtn.x, openLangSubmenuBtn.y, openLangSubmenuBtn.w, openLangSubmenuBtn.h, 11);
             ctx.fill();
             ctx.stroke();
 
-            const prefix = active ? "✓ " : "";
-            drawCartoonText(prefix + opt.label, opt.rect.x + opt.rect.w / 2, opt.rect.y + opt.rect.h / 2 + 1, {
+            drawCartoonText(t('languageBtn'), openLangSubmenuBtn.x + openLangSubmenuBtn.w / 2, openLangSubmenuBtn.y + openLangSubmenuBtn.h / 2 + 1, {
+                fontSize: 20,
+                fillColor: '#ffffff',
+                strokeColor: '#141414',
+                strokeWidth: 4.5,
+                align: 'center',
+                baseline: 'middle'
+            });
+
+            // Botão Volume (logo abaixo de Idioma)
+            ctx.fillStyle = '#ffb300';
+            ctx.strokeStyle = '#141414';
+            ctx.lineWidth = 3;
+            drawRoundRectSafe(openVolSubmenuBtn.x, openVolSubmenuBtn.y, openVolSubmenuBtn.w, openVolSubmenuBtn.h, 11);
+            ctx.fill();
+            ctx.stroke();
+
+            drawCartoonText(t('volumeBtn'), openVolSubmenuBtn.x + openVolSubmenuBtn.w / 2, openVolSubmenuBtn.y + openVolSubmenuBtn.h / 2 + 1, {
+                fontSize: 20,
+                fillColor: '#ffffff',
+                strokeColor: '#141414',
+                strokeWidth: 4.5,
+                align: 'center',
+                baseline: 'middle'
+            });
+
+            // Botão Fechar
+            ctx.fillStyle = '#ef5350';
+            ctx.strokeStyle = '#141414';
+            ctx.lineWidth = 3;
+            drawRoundRectSafe(closeSettingsBtn.x, closeSettingsBtn.y, closeSettingsBtn.w, closeSettingsBtn.h, 11);
+            ctx.fill();
+            ctx.stroke();
+
+            drawCartoonText(t('close'), closeSettingsBtn.x + closeSettingsBtn.w / 2, closeSettingsBtn.y + closeSettingsBtn.h / 2 + 1, {
                 fontSize: 18,
-                fillColor: active ? '#ffffff' : '#f5f5f5',
+                fillColor: '#ffffff',
                 strokeColor: '#141414',
                 strokeWidth: 4,
                 align: 'center',
                 baseline: 'middle'
             });
-        });
+        } else if (settingsSubmenu === 'language') {
+            drawCartoonText(t('languageSubTitle'), 400, 118, {
+                fontSize: 25,
+                fillColor: '#ffb300',
+                strokeColor: '#141414',
+                strokeWidth: 5,
+                align: 'center'
+            });
 
-        ctx.fillStyle = '#ef5350';
-        ctx.strokeStyle = '#141414';
-        ctx.lineWidth = 3;
-        drawRoundRectSafe(closeSettingsBtn.x, closeSettingsBtn.y, closeSettingsBtn.w, closeSettingsBtn.h, 11);
-        ctx.fill();
-        ctx.stroke();
+            const langOptions = [
+                { rect: langPtBtn, code: 'pt', label: t('langPt') },
+                { rect: langEnBtn, code: 'en', label: t('langEn') },
+                { rect: langEsBtn, code: 'es', label: t('langEs') }
+            ];
 
-        drawCartoonText(t('close'), closeSettingsBtn.x + closeSettingsBtn.w / 2, closeSettingsBtn.y + closeSettingsBtn.h / 2 + 1, {
-            fontSize: 18,
-            fillColor: '#ffffff',
-            strokeColor: '#141414',
-            strokeWidth: 4,
-            align: 'center',
-            baseline: 'middle'
-        });
+            langOptions.forEach(opt => {
+                const active = currentLang === opt.code;
+                ctx.fillStyle = active ? '#66bb6a' : '#cfd8dc';
+                ctx.strokeStyle = '#141414';
+                ctx.lineWidth = active ? 3.5 : 2.5;
+                drawRoundRectSafe(opt.rect.x, opt.rect.y, opt.rect.w, opt.rect.h, 10);
+                ctx.fill();
+                ctx.stroke();
+
+                const prefix = active ? "✓ " : "";
+                drawCartoonText(prefix + opt.label, opt.rect.x + opt.rect.w / 2, opt.rect.y + opt.rect.h / 2 + 1, {
+                    fontSize: 18,
+                    fillColor: active ? '#ffffff' : '#f5f5f5',
+                    strokeColor: '#141414',
+                    strokeWidth: 4,
+                    align: 'center',
+                    baseline: 'middle'
+                });
+            });
+
+            ctx.fillStyle = '#ef5350';
+            ctx.strokeStyle = '#141414';
+            ctx.lineWidth = 3;
+            drawRoundRectSafe(backFromSubmenuBtn.x, backFromSubmenuBtn.y, backFromSubmenuBtn.w, backFromSubmenuBtn.h, 11);
+            ctx.fill();
+            ctx.stroke();
+
+            drawCartoonText(t('back'), backFromSubmenuBtn.x + backFromSubmenuBtn.w / 2, backFromSubmenuBtn.y + backFromSubmenuBtn.h / 2 + 1, {
+                fontSize: 18,
+                fillColor: '#ffffff',
+                strokeColor: '#141414',
+                strokeWidth: 4,
+                align: 'center',
+                baseline: 'middle'
+            });
+        } else if (settingsSubmenu === 'volume') {
+            drawCartoonText(t('volumeSubTitle'), 400, 118, {
+                fontSize: 25,
+                fillColor: '#ffb300',
+                strokeColor: '#141414',
+                strokeWidth: 5,
+                align: 'center'
+            });
+
+            // Música em cima (com colcheia ♪) e Efeitos Sonoros logo abaixo
+            drawVolumeSlider(musicSliderTrack, musicVolume, t('musicLabel'));
+            drawVolumeSlider(sfxSliderTrack, sfxVolume, t('sfxLabel'));
+
+            ctx.fillStyle = '#ef5350';
+            ctx.strokeStyle = '#141414';
+            ctx.lineWidth = 3;
+            drawRoundRectSafe(backFromSubmenuBtn.x, backFromSubmenuBtn.y, backFromSubmenuBtn.w, backFromSubmenuBtn.h, 11);
+            ctx.fill();
+            ctx.stroke();
+
+            drawCartoonText(t('back'), backFromSubmenuBtn.x + backFromSubmenuBtn.w / 2, backFromSubmenuBtn.y + backFromSubmenuBtn.h / 2 + 1, {
+                fontSize: 18,
+                fillColor: '#ffffff',
+                strokeColor: '#141414',
+                strokeWidth: 4,
+                align: 'center',
+                baseline: 'middle'
+            });
+        }
 
         ctx.restore();
     }
@@ -1611,6 +1993,11 @@ window.addEventListener('DOMContentLoaded', function () {
         return pos.x >= rect.x && pos.x <= rect.x + rect.w && pos.y >= rect.y && pos.y <= rect.y + rect.h;
     }
 
+    function updateSliderFromPos(pos, track, onValueChange) {
+        const ratio = Math.max(0, Math.min(1, (pos.x - track.x) / track.w));
+        onValueChange(ratio);
+    }
+
     function handleStart(evt) {
         if (gameState === 'loading' || isNicknameModalOpen) return;
 
@@ -1618,14 +2005,55 @@ window.addEventListener('DOMContentLoaded', function () {
 
         if (isSettingsOpen) {
             evt.preventDefault();
-            if (isInsideRect(pos, langPtBtn)) {
-                setLanguage('pt');
-            } else if (isInsideRect(pos, langEnBtn)) {
-                setLanguage('en');
-            } else if (isInsideRect(pos, langEsBtn)) {
-                setLanguage('es');
-            } else if (isInsideRect(pos, closeSettingsBtn) || !isInsideRect(pos, settingsBoxRect)) {
-                isSettingsOpen = false;
+
+            if (!settingsSubmenu) {
+                if (isInsideRect(pos, openLangSubmenuBtn)) {
+                    playBubblePop(1.08);
+                    settingsSubmenu = 'language';
+                } else if (isInsideRect(pos, openVolSubmenuBtn)) {
+                    playBubblePop(1.08);
+                    settingsSubmenu = 'volume';
+                } else if (isInsideRect(pos, closeSettingsBtn) || !isInsideRect(pos, settingsBoxRect)) {
+                    playBubblePop(0.92);
+                    isSettingsOpen = false;
+                }
+            } else if (settingsSubmenu === 'language') {
+                if (isInsideRect(pos, langPtBtn)) {
+                    playBubblePop(1.15);
+                    setLanguage('pt');
+                } else if (isInsideRect(pos, langEnBtn)) {
+                    playBubblePop(1.15);
+                    setLanguage('en');
+                } else if (isInsideRect(pos, langEsBtn)) {
+                    playBubblePop(1.15);
+                    setLanguage('es');
+                } else if (isInsideRect(pos, backFromSubmenuBtn)) {
+                    playBubblePop(0.92);
+                    settingsSubmenu = null;
+                } else if (!isInsideRect(pos, settingsBoxRect)) {
+                    playBubblePop(0.92);
+                    settingsSubmenu = null;
+                    isSettingsOpen = false;
+                }
+            } else if (settingsSubmenu === 'volume') {
+                const musicHit = { x: musicSliderTrack.x - 14, y: musicSliderTrack.y - 16, w: musicSliderTrack.w + 28, h: musicSliderTrack.h + 32 };
+                const sfxHit   = { x: sfxSliderTrack.x - 14, y: sfxSliderTrack.y - 16, w: sfxSliderTrack.w + 28, h: sfxSliderTrack.h + 32 };
+
+                if (isInsideRect(pos, musicHit)) {
+                    activeSlider = 'music';
+                    updateSliderFromPos(pos, musicSliderTrack, setMusicVolume);
+                } else if (isInsideRect(pos, sfxHit)) {
+                    activeSlider = 'sfx';
+                    updateSliderFromPos(pos, sfxSliderTrack, setSfxVolume);
+                    playBubblePop(1.05);
+                } else if (isInsideRect(pos, backFromSubmenuBtn)) {
+                    playBubblePop(0.92);
+                    settingsSubmenu = null;
+                } else if (!isInsideRect(pos, settingsBoxRect)) {
+                    playBubblePop(0.92);
+                    settingsSubmenu = null;
+                    isSettingsOpen = false;
+                }
             }
             return;
         }
@@ -1634,15 +2062,21 @@ window.addEventListener('DOMContentLoaded', function () {
             evt.preventDefault();
 
             if (isInsideRect(pos, menuHitboxes.jogar)) {
+                playBubblePop(1.2);
                 handlePlayButtonClick();
             } else if (isInsideRect(pos, menuHitboxes.apelido)) {
+                playBubblePop(1.05);
                 openNicknameModal();
             } else if (isInsideRect(pos, menuHitboxes.tutorial)) {
+                playBubblePop(1.05);
                 openTutorial('fromMenu');
             } else if (isInsideRect(pos, menuHitboxes.ranking)) {
+                playBubblePop(1.05);
                 console.log("Botão Ranking clicado (lógica do ranking será adicionada na próxima etapa).");
             } else if (isInsideRect(pos, menuHitboxes.config)) {
+                playBubblePop(1.05);
                 isSettingsOpen = true;
+                settingsSubmenu = null;
             }
             return;
         }
@@ -1650,6 +2084,7 @@ window.addEventListener('DOMContentLoaded', function () {
         if (gameState === 'tutorial') {
             evt.preventDefault();
             if (isInsideRect(pos, tutorialActionBtn)) {
+                playBubblePop(1.1);
                 if (tutorialSource === 'firstPlay') {
                     beginMatchDirectly();
                 } else {
@@ -1664,14 +2099,19 @@ window.addEventListener('DOMContentLoaded', function () {
 
             if (!isConfirmQuitOpen) {
                 if (isInsideRect(pos, resumeBtn)) {
+                    playBubblePop(1.1);
                     gameState = 'playing';
+                    syncMusicWithGameState();
                 } else if (isInsideRect(pos, pauseMenuBtn)) {
+                    playBubblePop(1.0);
                     isConfirmQuitOpen = true;
                 }
             } else {
                 if (isInsideRect(pos, confirmYesBtn)) {
+                    playBubblePop(0.9);
                     returnToMenu();
                 } else if (isInsideRect(pos, confirmNoBtn)) {
+                    playBubblePop(1.1);
                     isConfirmQuitOpen = false;
                 }
             }
@@ -1681,8 +2121,10 @@ window.addEventListener('DOMContentLoaded', function () {
         if (gameState === 'gameover') {
             evt.preventDefault();
             if (isInsideRect(pos, retryBtn)) {
+                playBubblePop(1.15);
                 beginMatchDirectly();
             } else if (isInsideRect(pos, gameOverMenuBtn)) {
+                playBubblePop(0.95);
                 returnToMenu();
             }
             return;
@@ -1692,6 +2134,7 @@ window.addEventListener('DOMContentLoaded', function () {
             evt.preventDefault();
 
             if (isInsideRect(pos, pauseBtn)) {
+                playBubblePop(0.95);
                 if (draggedTrash) {
                     draggedTrash.isDragging = false;
                     draggedTrash = null;
@@ -1705,6 +2148,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 let trashItem = trashes[i];
                 if (pos.x >= trashItem.x - trashItem.size/2 && pos.x <= trashItem.x + trashItem.size/2 &&
                     pos.y >= trashItem.y - trashItem.size/2 && pos.y <= trashItem.y + trashItem.size/2) {
+                    playBubblePop(1.18);
                     trashItem.isDragging = true;
                     draggedTrash = trashItem;
                     break;
@@ -1714,6 +2158,17 @@ window.addEventListener('DOMContentLoaded', function () {
     }
 
     function handleMove(evt) {
+        if (activeSlider && isSettingsOpen && settingsSubmenu === 'volume') {
+            evt.preventDefault();
+            const pos = getMousePos(evt);
+            if (activeSlider === 'music') {
+                updateSliderFromPos(pos, musicSliderTrack, setMusicVolume);
+            } else if (activeSlider === 'sfx') {
+                updateSliderFromPos(pos, sfxSliderTrack, setSfxVolume);
+            }
+            return;
+        }
+
         if (draggedTrash && gameState === 'playing') {
             evt.preventDefault();
             const pos = getMousePos(evt);
@@ -1723,6 +2178,13 @@ window.addEventListener('DOMContentLoaded', function () {
     }
 
     function handleEnd(evt) {
+        if (activeSlider) {
+            if (activeSlider === 'sfx') {
+                playBubblePop(1.08);
+            }
+            activeSlider = null;
+        }
+
         if (draggedTrash && gameState === 'playing') {
             let droppedInBin = false;
             bins.forEach(bin => {
@@ -1731,8 +2193,10 @@ window.addEventListener('DOMContentLoaded', function () {
 
                     droppedInBin = true;
                     if (draggedTrash.type === bin.type) {
+                        playBubblePop(1.25);
                         score += 50;
                     } else {
+                        playBubblePop(0.75);
                         lives--;
                     }
                 }
@@ -1913,6 +2377,7 @@ window.addEventListener('DOMContentLoaded', function () {
 
     function update() {
         try {
+            syncMusicWithGameState();
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             if (gameState === 'loading') {
@@ -1944,13 +2409,16 @@ window.addEventListener('DOMContentLoaded', function () {
 
                         if (hitBin) {
                             if (trashItem.type === hitBin.type) {
+                                playBubblePop(1.25);
                                 score += 50;
                             } else {
+                                playBubblePop(0.75);
                                 lives--;
                             }
                             trashes.splice(i, 1);
                             i--;
                         } else if (trashItem.y >= canvas.height) {
+                            playBubblePop(0.75);
                             lives--;
                             trashes.splice(i, 1);
                             i--;
@@ -1964,6 +2432,7 @@ window.addEventListener('DOMContentLoaded', function () {
                         safeStorageSet('operacaoColetaHighScore', highScore);
                     }
                     gameState = 'gameover';
+                    syncMusicWithGameState();
                 } else {
                     drawPlayingScene(false);
                 }
