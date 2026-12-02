@@ -1376,10 +1376,8 @@ window.addEventListener('DOMContentLoaded', function () {
         syncMusicWithGameState();
     }
 
-    // Lixeira de plástico: mostra o nome traduzido em CAIXA ALTA
+    // Todas as lixeiras: mostra o nome traduzido em CAIXA ALTA na posição base de cada lixeira
     function drawBinLabel(bin) {
-        if (bin.type !== 'Plástico') return;
-
         const centerX = bin.x + bin.w / 2;
         const labelY = bin.y + bin.h - 14;
 
