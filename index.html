@@ -2,23 +2,31 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <title>Operação Coleta - ODS 11</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
     <style>
-        body {
+        html, body {
             margin: 0;
             padding: 0;
+            width: 100%;
+            height: 100%;
             background-color: #87CEEB;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
             overflow: hidden;
             font-family: 'Fredoka', Arial, sans-serif;
             touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
         }
         #gameWrapper {
             position: relative;
@@ -40,6 +48,9 @@
             max-width: 98vw;
             max-height: 96vh;
             aspect-ratio: 800 / 450;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
         }
         #gameWrapper:fullscreen canvas {
             width: auto;
@@ -50,8 +61,8 @@
         /* Botão compacto de tela cheia no canto inferior esquerdo */
         #fullscreenBtn {
             position: fixed;
-            bottom: 8px;
-            left: 8px;
+            bottom: max(8px, env(safe-area-inset-bottom));
+            left: max(8px, env(safe-area-inset-left));
             z-index: 25;
             display: inline-flex;
             align-items: center;
@@ -68,6 +79,7 @@
             text-shadow: 0 1px 0 #141414;
             box-shadow: 0 2px 5px rgba(0,0,0,0.3);
             line-height: 1;
+            touch-action: manipulation;
         }
         #fullscreenBtn:hover {
             background-color: #00838f;
@@ -116,7 +128,7 @@
             box-sizing: border-box;
             padding: 10px 12px;
             font-family: 'Fredoka', Arial, sans-serif;
-            font-size: 18px;
+            font-size: 16px;
             font-weight: 600;
             color: #006064;
             background: #ffffff;
@@ -125,6 +137,8 @@
             text-align: center;
             outline: none;
             margin-bottom: 16px;
+            -webkit-user-select: text;
+            user-select: text;
         }
         #nicknameInput:focus {
             border-color: #006064;
@@ -146,6 +160,7 @@
             border-radius: 10px;
             cursor: pointer;
             text-shadow: 0 1.5px 0 #1b1b1b;
+            touch-action: manipulation;
         }
         #saveNicknameBtn {
             background-color: #66bb6a;
@@ -197,6 +212,19 @@ window.addEventListener('DOMContentLoaded', function () {
     const saveNicknameBtn = document.getElementById('saveNicknameBtn');
     const cancelNicknameBtn = document.getElementById('cancelNicknameBtn');
 
+    const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    function canUseFullscreenAPI() {
+        if (isIOSDevice) return false;
+        const target = gameWrapper || canvas;
+        return Boolean(target && (target.requestFullscreen || target.webkitRequestFullscreen));
+    }
+
+    if (fullscreenBtn && !canUseFullscreenAPI()) {
+        fullscreenBtn.style.display = 'none';
+    }
+
     // Azul clarinho original do jogo para os painéis/janelas
     const MODAL_BG_BLUE = '#e0f7fa';
 
@@ -216,7 +244,7 @@ window.addEventListener('DOMContentLoaded', function () {
         try {
             localStorage.setItem(key, String(value));
         } catch (e) {
-            // ignora bloqueio de storage
+            // ignora bloqueio de storage no Safari privado
         }
     }
 
@@ -473,12 +501,14 @@ window.addEventListener('DOMContentLoaded', function () {
     function createSeamlessLoopTrack(baseName) {
         const audio = new Audio();
         audio.loop = true;
-        audio.preload = 'auto';
+        audio.preload = 'metadata';
+        audio.playsInline = true;
+        audio.setAttribute('playsinline', '');
+        audio.setAttribute('webkit-playsinline', '');
         audio.volume = 0;
 
         let activeGainMultiplier = 1;
         let isWanted = false;
-        let isLoaded = false;
         let extIndex = 0;
         const extensions = ['.mp3', '.ogg', '.wav'];
 
@@ -496,8 +526,7 @@ window.addEventListener('DOMContentLoaded', function () {
             } catch (e) {}
         }
 
-        audio.addEventListener('canplaythrough', () => {
-            isLoaded = true;
+        audio.addEventListener('canplay', () => {
             if (isWanted && audio.paused) {
                 audio.play().catch(() => {});
             }
@@ -517,7 +546,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 return;
             }
 
-            const fadeWindow = 0.45; // segundos para suavizar a virada do loop
+            const fadeWindow = 0.45;
             const dur = audio.duration;
             const cur = audio.currentTime;
 
@@ -539,9 +568,8 @@ window.addEventListener('DOMContentLoaded', function () {
         return {
             start() {
                 isWanted = true;
-                ensureAudioContext();
                 applyComputedVolume();
-                if (audio.paused) {
+                if (audio.paused && audio.src) {
                     audio.play().catch(() => {});
                 }
             },
@@ -550,7 +578,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 activeGainMultiplier = 1;
                 try {
                     audio.pause();
-                    if (resetPosition) {
+                    if (resetPosition && audio.readyState >= 1) {
                         audio.currentTime = 0;
                     }
                 } catch (e) {}
@@ -583,7 +611,6 @@ window.addEventListener('DOMContentLoaded', function () {
             menuMusic.stop(false);
             matchMusic.start();
         } else {
-            // No menu, tutorial ou game over: música da partida para e música do menu toca em loop
             matchMusic.stop(true);
             menuMusic.start();
         }
@@ -604,7 +631,7 @@ window.addEventListener('DOMContentLoaded', function () {
         safeStorageSet('operacaoColetaSfxVol', sfxVolume.toFixed(2));
     }
 
-    // Garante que o primeiro toque/clique em qualquer lugar destrave o áudio no navegador
+    // Garante que o primeiro toque no iPhone/Safari destrave o áudio
     document.addEventListener('pointerdown', function unlockAudioOnce() {
         ensureAudioContext();
         syncMusicWithGameState();
@@ -613,8 +640,8 @@ window.addEventListener('DOMContentLoaded', function () {
     // =========================================================================
 
     function updateFullscreenButtonLabel() {
-        if (!fullscreenBtn) return;
-        const isFull = !!document.fullscreenElement;
+        if (!fullscreenBtn || fullscreenBtn.style.display === 'none') return;
+        const isFull = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
         const label = isFull ? t('fullscreenClose') : t('fullscreenOpen');
         fullscreenBtn.title = label;
         fullscreenBtn.setAttribute('aria-label', label);
@@ -641,18 +668,23 @@ window.addEventListener('DOMContentLoaded', function () {
     }
 
     async function toggleFullscreen() {
+        if (!canUseFullscreenAPI()) return;
         try {
-            if (!document.fullscreenElement) {
-                if (gameWrapper && gameWrapper.requestFullscreen) {
-                    await gameWrapper.requestFullscreen();
-                } else if (canvas.requestFullscreen) {
-                    await canvas.requestFullscreen();
+            const currentFull = document.fullscreenElement || document.webkitFullscreenElement;
+            const target = gameWrapper || canvas;
+            if (!currentFull) {
+                if (target.requestFullscreen) {
+                    await target.requestFullscreen();
+                } else if (target.webkitRequestFullscreen) {
+                    target.webkitRequestFullscreen();
                 }
             } else if (document.exitFullscreen) {
                 await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+                document.webkitExitFullscreen();
             }
         } catch (err) {
-            console.log('Não foi possível alternar tela cheia:', err);
+            // ignora restrição de fullscreen do navegador
         }
     }
 
@@ -665,6 +697,7 @@ window.addEventListener('DOMContentLoaded', function () {
     }
 
     document.addEventListener('fullscreenchange', updateFullscreenButtonLabel);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenButtonLabel);
 
     // Estados: 'loading', 'menu', 'tutorial', 'playing', 'paused', 'gameover'
     let gameState = 'loading';
@@ -825,6 +858,9 @@ window.addEventListener('DOMContentLoaded', function () {
             if (finished) return;
             finished = true;
             try {
+                if (imgOrNull && typeof imgOrNull.decode === 'function') {
+                    imgOrNull.decode().catch(() => {});
+                }
                 onReady(imgOrNull);
             } finally {
                 markAssetLoaded();
@@ -842,10 +878,12 @@ window.addEventListener('DOMContentLoaded', function () {
 
             try {
                 const imgPng = new Image();
+                imgPng.decoding = 'async';
                 imgPng.onload = function() { finishOnce(imgPng); };
                 imgPng.onerror = function() {
                     try {
                         const imgJpg = new Image();
+                        imgJpg.decoding = 'async';
                         imgJpg.onload = function() { finishOnce(imgJpg); };
                         imgJpg.onerror = function() { tryName(); };
                         imgJpg.src = baseName + '.jpg';
@@ -897,12 +935,12 @@ window.addEventListener('DOMContentLoaded', function () {
 
         allTasks.forEach(task => task());
 
-        // Salvaguarda caso alguma conexão caia ou demore demais
+        // Salvaguarda mais ágil para conexões móveis e Safari no iPhone
         setTimeout(() => {
             if (gameState === 'loading') {
                 assetsReady = true;
             }
-        }, 8000);
+        }, 4500);
     }
 
     function isImgReady(img) {
@@ -928,7 +966,7 @@ window.addEventListener('DOMContentLoaded', function () {
         applyLanguageToDOM();
         nicknameInput.value = playerName;
         nicknameModal.style.display = 'flex';
-        setTimeout(() => nicknameInput.focus(), 30);
+        setTimeout(() => nicknameInput.focus(), 50);
     }
 
     function closeNicknameModal() {
@@ -1063,13 +1101,12 @@ window.addEventListener('DOMContentLoaded', function () {
         const targetPercent = assetsReady ? 100 : Math.min(99, Math.max(realPercent, displayProgressPercent + 1));
 
         if (displayProgressPercent < targetPercent) {
-            displayProgressPercent += Math.max(1, Math.ceil((targetPercent - displayProgressPercent) * 0.2));
+            displayProgressPercent += Math.max(1, Math.ceil((targetPercent - displayProgressPercent) * 0.22));
             if (displayProgressPercent > targetPercent) {
                 displayProgressPercent = targetPercent;
             }
         }
 
-        // Logo centralizada no meio e um pouquinho acima, ligeiramente maior que no menu
         drawImageProportional(
             menuImages.logo,
             400,
@@ -1090,7 +1127,6 @@ window.addEventListener('DOMContentLoaded', function () {
             }
         );
 
-        // Barra de carregamento abaixo da logo
         const barW = 420;
         const barH = 28;
         const barX = (canvas.width - barW) / 2;
@@ -1123,7 +1159,6 @@ window.addEventListener('DOMContentLoaded', function () {
         }
         ctx.restore();
 
-        // Texto "Carregando" e porcentagem ao lado aumentando até 100%
         drawCartoonText(`${t('loadingLabel')} ${displayProgressPercent}%`, 400, 368, {
             fontSize: 23,
             fillColor: '#ffffff',
@@ -1137,7 +1172,7 @@ window.addEventListener('DOMContentLoaded', function () {
             finishLoadingTimer = setTimeout(() => {
                 gameState = 'menu';
                 syncMusicWithGameState();
-            }, 200);
+            }, 150);
         }
     }
 
@@ -1255,6 +1290,7 @@ window.addEventListener('DOMContentLoaded', function () {
     let trashes = [];
     let bgTrashes = [];
     let draggedTrash = null;
+    let activePointerId = null;
 
     function createFallingItem(yPos = -40, speedMin = 1.2, speedMax = 2.6) {
         const randomType = trashTypes[Math.floor(Math.random() * trashTypes.length)];
@@ -1329,6 +1365,7 @@ window.addEventListener('DOMContentLoaded', function () {
         isSettingsOpen = false;
         settingsSubmenu = null;
         activeSlider = null;
+        activePointerId = null;
         isConfirmQuitOpen = false;
         score = 0;
         lives = 3;
@@ -1366,6 +1403,7 @@ window.addEventListener('DOMContentLoaded', function () {
         isSettingsOpen = false;
         settingsSubmenu = null;
         activeSlider = null;
+        activePointerId = null;
         if (draggedTrash) {
             draggedTrash.isDragging = false;
             draggedTrash = null;
@@ -1478,7 +1516,6 @@ window.addEventListener('DOMContentLoaded', function () {
                 align: 'center'
             });
 
-            // Botão Idioma
             ctx.fillStyle = '#4fc3f7';
             ctx.strokeStyle = '#141414';
             ctx.lineWidth = 3;
@@ -1495,7 +1532,6 @@ window.addEventListener('DOMContentLoaded', function () {
                 baseline: 'middle'
             });
 
-            // Botão Volume (logo abaixo de Idioma)
             ctx.fillStyle = '#ffb300';
             ctx.strokeStyle = '#141414';
             ctx.lineWidth = 3;
@@ -1512,7 +1548,6 @@ window.addEventListener('DOMContentLoaded', function () {
                 baseline: 'middle'
             });
 
-            // Botão Fechar
             ctx.fillStyle = '#ef5350';
             ctx.strokeStyle = '#141414';
             ctx.lineWidth = 3;
@@ -1587,7 +1622,6 @@ window.addEventListener('DOMContentLoaded', function () {
                 align: 'center'
             });
 
-            // Música em cima (com colcheia ♪) e Efeitos Sonoros logo abaixo
             drawVolumeSlider(musicSliderTrack, musicVolume, t('musicLabel'));
             drawVolumeSlider(sfxSliderTrack, sfxVolume, t('sfxLabel'));
 
@@ -1973,16 +2007,13 @@ window.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    function getMousePos(evt) {
+    function getCanvasPos(evt) {
         const rect = canvas.getBoundingClientRect();
         const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
         const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
-        const touchObj = (evt.touches && evt.touches[0]) || (evt.changedTouches && evt.changedTouches[0]);
-        const clientX = touchObj ? touchObj.clientX : evt.clientX;
-        const clientY = touchObj ? touchObj.clientY : evt.clientY;
         return {
-            x: (clientX - rect.left) * scaleX,
-            y: (clientY - rect.top) * scaleY
+            x: (evt.clientX - rect.left) * scaleX,
+            y: (evt.clientY - rect.top) * scaleY
         };
     }
 
@@ -1996,10 +2027,14 @@ window.addEventListener('DOMContentLoaded', function () {
         onValueChange(ratio);
     }
 
-    function handleStart(evt) {
+    function handlePointerDown(evt) {
         if (gameState === 'loading' || isNicknameModalOpen) return;
+        if (activePointerId !== null && activePointerId !== evt.pointerId) return;
 
-        const pos = getMousePos(evt);
+        ensureAudioContext();
+        syncMusicWithGameState();
+
+        const pos = getCanvasPos(evt);
 
         if (isSettingsOpen) {
             evt.preventDefault();
@@ -2038,10 +2073,18 @@ window.addEventListener('DOMContentLoaded', function () {
                 const sfxHit   = { x: sfxSliderTrack.x - 14, y: sfxSliderTrack.y - 16, w: sfxSliderTrack.w + 28, h: sfxSliderTrack.h + 32 };
 
                 if (isInsideRect(pos, musicHit)) {
+                    activePointerId = evt.pointerId;
                     activeSlider = 'music';
+                    if (canvas.setPointerCapture) {
+                        try { canvas.setPointerCapture(evt.pointerId); } catch (e) {}
+                    }
                     updateSliderFromPos(pos, musicSliderTrack, setMusicVolume);
                 } else if (isInsideRect(pos, sfxHit)) {
+                    activePointerId = evt.pointerId;
                     activeSlider = 'sfx';
+                    if (canvas.setPointerCapture) {
+                        try { canvas.setPointerCapture(evt.pointerId); } catch (e) {}
+                    }
                     updateSliderFromPos(pos, sfxSliderTrack, setSfxVolume);
                     playBubblePop(1.05);
                 } else if (isInsideRect(pos, backFromSubmenuBtn)) {
@@ -2137,28 +2180,38 @@ window.addEventListener('DOMContentLoaded', function () {
                     draggedTrash.isDragging = false;
                     draggedTrash = null;
                 }
+                activePointerId = null;
                 isConfirmQuitOpen = false;
                 gameState = 'paused';
                 return;
             }
 
+            // Área de toque um pouco mais tolerante no celular para facilitar pegar o lixo
+            const hitPad = isIOSDevice ? 8 : 0;
             for (let i = trashes.length - 1; i >= 0; i--) {
-                let trashItem = trashes[i];
-                if (pos.x >= trashItem.x - trashItem.size/2 && pos.x <= trashItem.x + trashItem.size/2 &&
-                    pos.y >= trashItem.y - trashItem.size/2 && pos.y <= trashItem.y + trashItem.size/2) {
+                const trashItem = trashes[i];
+                const half = trashItem.size / 2 + hitPad;
+                if (pos.x >= trashItem.x - half && pos.x <= trashItem.x + half &&
+                    pos.y >= trashItem.y - half && pos.y <= trashItem.y + half) {
                     playBubblePop(1.18);
                     trashItem.isDragging = true;
                     draggedTrash = trashItem;
+                    activePointerId = evt.pointerId;
+                    if (canvas.setPointerCapture) {
+                        try { canvas.setPointerCapture(evt.pointerId); } catch (e) {}
+                    }
                     break;
                 }
             }
         }
     }
 
-    function handleMove(evt) {
+    function handlePointerMove(evt) {
+        if (activePointerId !== null && evt.pointerId !== activePointerId) return;
+
         if (activeSlider && isSettingsOpen && settingsSubmenu === 'volume') {
             evt.preventDefault();
-            const pos = getMousePos(evt);
+            const pos = getCanvasPos(evt);
             if (activeSlider === 'music') {
                 updateSliderFromPos(pos, musicSliderTrack, setMusicVolume);
             } else if (activeSlider === 'sfx') {
@@ -2169,13 +2222,19 @@ window.addEventListener('DOMContentLoaded', function () {
 
         if (draggedTrash && gameState === 'playing') {
             evt.preventDefault();
-            const pos = getMousePos(evt);
+            const pos = getCanvasPos(evt);
             draggedTrash.x = pos.x;
             draggedTrash.y = pos.y;
         }
     }
 
-    function handleEnd(evt) {
+    function handlePointerUpOrCancel(evt) {
+        if (activePointerId !== null && evt.pointerId !== activePointerId) return;
+
+        if (canvas.releasePointerCapture) {
+            try { canvas.releasePointerCapture(evt.pointerId); } catch (e) {}
+        }
+
         if (activeSlider) {
             if (activeSlider === 'sfx') {
                 playBubblePop(1.08);
@@ -2207,14 +2266,14 @@ window.addEventListener('DOMContentLoaded', function () {
             draggedTrash.isDragging = false;
             draggedTrash = null;
         }
+
+        activePointerId = null;
     }
 
-    canvas.addEventListener('mousedown', handleStart);
-    canvas.addEventListener('mousemove', handleMove);
-    canvas.addEventListener('mouseup', handleEnd);
-    canvas.addEventListener('touchstart', handleStart, {passive: false});
-    canvas.addEventListener('touchmove', handleMove, {passive: false});
-    canvas.addEventListener('touchend', handleEnd);
+    canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
+    canvas.addEventListener('pointermove', handlePointerMove, { passive: false });
+    canvas.addEventListener('pointerup', handlePointerUpOrCancel);
+    canvas.addEventListener('pointercancel', handlePointerUpOrCancel);
 
     function drawMenuScreen() {
         drawGameBackground();
@@ -2262,7 +2321,6 @@ window.addEventListener('DOMContentLoaded', function () {
             maxWidth: apelidoBox.w * 0.62
         });
 
-        // Botão Tutorial médio (64x64 px), em cima
         menuHitboxes.tutorial = menuTutorialBtnRect;
         drawImageProportional(
             menuImages.tutorial,
@@ -2290,7 +2348,6 @@ window.addEventListener('DOMContentLoaded', function () {
             }
         );
 
-        // Botão Ranking médio (64x64 px), abaixo do Tutorial e alinhado
         menuHitboxes.ranking = menuRankingBtnRect;
         drawImageProportional(
             menuImages.ranking,
@@ -2318,7 +2375,6 @@ window.addEventListener('DOMContentLoaded', function () {
             }
         );
 
-        // Botão Configurações (54x54 px) no canto inferior esquerdo
         menuHitboxes.config = menuConfigBtnRect;
         drawImageProportional(
             menuImages.config,
@@ -2389,7 +2445,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 if (frameCount % spawnRate === 0) spawnTrash();
 
                 for (let i = 0; i < trashes.length; i++) {
-                    let trashItem = trashes[i];
+                    const trashItem = trashes[i];
 
                     if (!trashItem.isDragging) {
                         trashItem.y += trashItem.speed;
