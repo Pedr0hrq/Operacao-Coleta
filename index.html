@@ -1376,19 +1376,19 @@ window.addEventListener('DOMContentLoaded', function () {
         syncMusicWithGameState();
     }
 
-    // Todas as lixeiras: mostra o nome traduzido em CAIXA ALTA na posição base de cada lixeira
+    // Todas as lixeiras: nome traduzido em CAIXA ALTA, levemente mais para cima e com margem interna para não encostar/vazar
     function drawBinLabel(bin) {
         const centerX = bin.x + bin.w / 2;
-        const labelY = bin.y + bin.h - 14;
+        const labelY = bin.y + bin.h - 24;
 
         drawCartoonText(getTypeLabel(bin.type).toUpperCase(), centerX, labelY, {
-            fontSize: 12,
+            fontSize: 10.5,
             fillColor: '#ffffff',
             strokeColor: '#141414',
-            strokeWidth: 3.5,
+            strokeWidth: 3.2,
             align: 'center',
             baseline: 'middle',
-            maxWidth: bin.w - 8
+            maxWidth: bin.w - 18
         });
     }
 
